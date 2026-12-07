@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, RefreshCw, Search, UserPlus, Wrench } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Download, FileSpreadsheet, RefreshCw, Search, Trash2, UserPlus, Wrench } from 'lucide-react'
 import type { DateFilters, Directory, PageResult, PageSize, ManagerTicketRow, HistoryRow, AuditRow, PrintRow, AssignmentRow, StaffRow, ServiceRow, SettingRow, SystemHealth } from '../lib/managerData'
 import { managerData } from '../lib/managerData'
+import { exportManagerWorkbook } from '../lib/exportExcel'
 import type { TellerMode } from '../domain/types'
 
 type Tab = 'tickets' | 'history' | 'audit' | 'prints' | 'assignments' | 'staff' | 'services' | 'settings'
@@ -12,6 +14,11 @@ const tabs: Array<{ key: Tab; label: string }> = [
   { key: 'assignments', label: 'Assignments' }, { key: 'staff', label: 'Staff profiles' }, { key: 'services', label: 'Services' }, { key: 'settings', label: 'System settings' },
 ]
 const emptyFilters = (pageSize: PageSize = 5): DateFilters => ({ from: '', to: '', search: '', page: 1, pageSize })
+const loadTab = async (nextTab: Tab, nextFilters: DateFilters): Promise<PageResult<Row>> => {
+  const data = nextTab === 'tickets' ? await managerData.tickets(nextFilters) : nextTab === 'history' ? await managerData.history(nextFilters) : nextTab === 'audit' ? await managerData.audit(nextFilters) : nextTab === 'prints' ? await managerData.printJobs(nextFilters) : nextTab === 'assignments' ? await managerData.assignments(nextFilters) : nextTab === 'staff' ? await managerData.staff(nextFilters) : nextTab === 'services' ? await managerData.services(nextFilters) : await managerData.settings(nextFilters)
+  return data as PageResult<Row>
+}
+const exportRow = (row: Row): Record<string, unknown> => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, value ?? '']))
 const rowValue = (row: Row, key: string): string => {
   const value = (row as Record<string, unknown>)[key]
   if (value === null || value === undefined) return '—'
@@ -37,14 +44,14 @@ export function ManagerWorkspace() {
   const [health, setHealth] = useState<SystemHealth | null>(null)
   const [healthBusy, setHealthBusy] = useState(false)
   const [healthError, setHealthError] = useState('')
+  const [exporting, setExporting] = useState(false)
   const profileName = (id: string | null | undefined) => directory.profiles.find((profile) => profile.id === id)?.full_name ?? (id ? `Staff (${id.slice(0, 8)})` : 'System')
   const ticketName = (id: string | null | undefined) => directory.tickets.find((ticket) => ticket.id === id)?.display_number ?? (id ? `Ticket (${id.slice(0, 8)})` : '—')
 
   const load = async (nextFilters = filters, nextTab = tab) => {
     setLoading(true); setError('')
     try {
-      const data = nextTab === 'tickets' ? await managerData.tickets(nextFilters) : nextTab === 'history' ? await managerData.history(nextFilters) : nextTab === 'audit' ? await managerData.audit(nextFilters) : nextTab === 'prints' ? await managerData.printJobs(nextFilters) : nextTab === 'assignments' ? await managerData.assignments(nextFilters) : nextTab === 'staff' ? await managerData.staff(nextFilters) : nextTab === 'services' ? await managerData.services(nextFilters) : await managerData.settings(nextFilters)
-      setResult(data as PageResult<Row>)
+      setResult(await loadTab(nextTab, nextFilters))
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to load manager data.') } finally { setLoading(false) }
   }
   useEffect(() => { void load() }, [tab, filters.page, filters.pageSize])
@@ -55,15 +62,42 @@ export function ManagerWorkspace() {
   const invite = async (event: React.FormEvent) => { event.preventDefault(); setNotice(''); try { await managerData.inviteStaff(inviteEmail, inviteName, invitePhone, inviteStaffNumber, inviteRole); setNotice(`Invitation sent to ${inviteEmail}.`); setInviteEmail(''); setInviteName(''); setInvitePhone(''); setInviteStaffNumber(''); setInviteOpen(false); await load() } catch (cause) { setError(cause instanceof Error ? cause.message : 'Invitation failed.') } }
   const checkHealth = async () => { setHealthBusy(true); setHealthError(''); try { setHealth(await managerData.systemHealth()) } catch (cause) { setHealthError(cause instanceof Error ? cause.message : 'Health check failed.') } finally { setHealthBusy(false) } }
   const repairDatabase = async () => { setHealthBusy(true); setHealthError(''); setNotice(''); try { setHealth(await managerData.repairSafeDatabase()); setNotice('Safe database repair completed and was recorded in the audit log.') } catch (cause) { setHealthError(cause instanceof Error ? cause.message : 'Safe repair failed.') } finally { setHealthBusy(false) } }
+  const exportFiltered = () => {
+    try {
+      const label = tabs.find((item) => item.key === tab)?.label ?? tab
+      exportManagerWorkbook([{ name: label, rows: result.rows.map(exportRow) }], `onfon-${tab}-filtered-${new Date().toISOString().slice(0, 10)}.xlsx`)
+      setNotice(`${label} export downloaded.`)
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to create the Excel export.') }
+  }
+  const exportAllTables = async () => {
+    setExporting(true); setError(''); setNotice('')
+    try {
+      const exportFilters: DateFilters = { ...filters, page: 1, pageSize: 'all' }
+      const sheets = await Promise.all(tabs.map(async (item) => {
+        const data = await loadTab(item.key, exportFilters)
+        return { name: item.label, rows: data.rows.map(exportRow) }
+      }))
+      exportManagerWorkbook(sheets, `onfon-manager-workbook-${new Date().toISOString().slice(0, 10)}.xlsx`)
+      setNotice('Complete manager workbook downloaded with one worksheet per table.')
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to create the complete Excel workbook.') } finally { setExporting(false) }
+  }
+  const hardDelete = async (entityType: 'ticket' | 'print_job' | 'teller_assignment' | 'system_setting', entityId: string, label: string) => {
+    const reason = window.prompt(`Permanent deletion reason for ${label}:`, 'Removed by Risk Manager after verification.')?.trim()
+    if (!reason) return
+    if (!window.confirm(`FIRST CONFIRMATION\n\nPermanently delete ${label}? This cannot be undone. The action will be audited.`)) return
+    if (!window.confirm(`SECOND CONFIRMATION\n\nType of action: PERMANENT DELETE\nRecord: ${label}\n\nContinue only if you are certain.`)) return
+    setLoading(true); setError(''); setNotice('')
+    try { await managerData.hardDelete(entityType, entityId, reason); setNotice(`${label} was permanently deleted and recorded in Audit logs.`); await load() } catch (cause) { setError(cause instanceof Error ? cause.message : 'Permanent deletion failed.'); setLoading(false) }
+  }
 
   return <section className="manager-workspace panel">
-    <div className="workspace-toolbar"><div><p className="eyebrow">MANAGER CONTROL CENTRE</p><h2>Historical records & administration</h2><p>Search every operational table, including previous business days. Internal staff views show the full phone number.</p></div><button className="button primary" onClick={() => setInviteOpen(!inviteOpen)}><UserPlus size={17} /> Invite staff</button></div>
+    <div className="workspace-toolbar"><div><p className="eyebrow">MANAGER CONTROL CENTRE</p><h2>Historical records & administration</h2><p>Search every operational table, including previous business days. Internal staff views show the full phone number. Excel exports include the active filters.</p></div><div className="workspace-toolbar-actions"><button className="button secondary" onClick={exportFiltered} disabled={loading || exporting}><Download size={16} /> Export filtered</button><button className="button secondary" onClick={() => void exportAllTables()} disabled={loading || exporting}><FileSpreadsheet size={16} /> {exporting ? 'Building workbook…' : 'Export all tables'}</button><button className="button primary" onClick={() => setInviteOpen(!inviteOpen)}><UserPlus size={17} /> Invite staff</button></div></div>
     {inviteOpen && <form className="invite-form" onSubmit={invite}><label>Staff email<input type="email" required value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="name@onfonmobile.com" /></label><label>Full name<input required value={inviteName} onChange={(event) => setInviteName(event.target.value)} placeholder="Full name" /></label><label>Staff phone number<input type="tel" value={invitePhone} onChange={(event) => setInvitePhone(event.target.value)} placeholder="e.g. 0712345678" /></label><label>Staff number<input value={inviteStaffNumber} onChange={(event) => setInviteStaffNumber(event.target.value)} placeholder="Employee/staff ID (optional)" /></label><label>Role<select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as typeof inviteRole)}><option value="RISK-OFFICER">Risk Officer</option><option value="RISK-MANAGER">Risk Manager</option></select></label><button className="button primary" type="submit">Send invitation</button></form>}
     <SystemHealthPanel health={health} busy={healthBusy} error={healthError} onCheck={() => void checkHealth()} onRepair={() => void repairDatabase()} />
     <div className="manager-tabs">{tabs.map((item) => <button className={tab === item.key ? 'active' : ''} key={item.key} onClick={() => { setTab(item.key); setFilters(emptyFilters(filters.pageSize)); setNotice('') }}>{item.label}</button>)}</div>
     <div className="manager-filters"><label>Search<div className="search-input"><Search size={15} /><input value={filters.search} onChange={(event) => update({ search: event.target.value })} placeholder="Ticket, phone, action, name…" onKeyDown={(event) => { if (event.key === 'Enter') void load() }} /></div></label><label>From<input type="date" value={filters.from} onChange={(event) => update({ from: event.target.value })} /></label><label>To<input type="date" value={filters.to} onChange={(event) => update({ to: event.target.value })} /></label><label>Rows<select value={String(filters.pageSize)} onChange={(event) => update({ pageSize: event.target.value === 'all' ? 'all' : Number(event.target.value) as 5 | 100 })}><option value="5">5</option><option value="100">100</option><option value="all">All</option></select></label><button className="button secondary filter-button" onClick={() => void load()}>Apply filters</button></div>
     {notice && <div className="form-success">{notice}</div>}{error && <div className="form-error">{error}</div>}
-    {loading ? <div className="loading-panel">Loading records…</div> : <ManagerTable tab={tab} rows={result.rows} profileName={profileName} ticketName={ticketName} onStaffSaved={async () => { await load(); setDirectory(await managerData.directory()) }} />}
+    {loading ? <div className="loading-panel">Loading records…</div> : <ManagerTable tab={tab} rows={result.rows} profileName={profileName} ticketName={ticketName} onDelete={hardDelete} onStaffSaved={async () => { await load(); setDirectory(await managerData.directory()) }} />}
     <div className="pagination"><span>{result.total} records</span><button className="button quiet" disabled={filters.page <= 1 || loading} onClick={() => setFilters((current) => ({ ...current, page: current.page - 1 }))}><ArrowLeft size={15} /> Previous</button><strong>Page {filters.page} of {totalPages}</strong><button className="button quiet" disabled={filters.page >= totalPages || loading} onClick={() => setFilters((current) => ({ ...current, page: current.page + 1 }))}>Next <ArrowRight size={15} /></button></div>
   </section>
 }
@@ -73,19 +107,21 @@ function SystemHealthPanel({ health, busy, error, onCheck, onRepair }: { health:
   return <section className="system-health-card"><div className="system-health-head"><div><p className="eyebrow">SHORT TROUBLESHOOTING</p><h3>Supabase system health</h3><p>Check the database, ticket RPC, hashing setup, and live counter updates in one click.</p></div><div className="system-health-actions"><button className="button secondary" onClick={onCheck} disabled={busy}><RefreshCw size={15} /> {busy ? 'Checking…' : 'Check system'}</button><button className="button danger-zone-button" onClick={confirmRepair} disabled={busy}><Wrench size={15} /> DEVOPS ONLY: repair</button></div></div><div className="danger-zone-warning"><strong>Danger zone — DevOps only</strong><span>The repair action changes only the ticket-creation function configuration. It may affect new registrations if applied incorrectly. It does not delete tickets, reset counters, change roles, or remove audit history. Run the read-only check first.</span></div>{error && <div className="form-error">{error}</div>}{health && <div className="health-check-list">{health.checks.map((check) => <div className={`health-check ${check.ok ? 'ok' : 'bad'}`} key={check.key}><span>{check.ok ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}</span><div><strong>{check.label}</strong><small>{check.detail}</small></div></div>)}</div>}<p className="system-health-note">Shortest troubleshooting path: 1) Check system. 2) Read the red check. 3) Only DevOps confirms and uses repair. 4) If still red, apply the named migration in Supabase SQL editor and recheck.</p></section>
 }
 
-function ManagerTable({ tab, rows, profileName, ticketName, onStaffSaved }: { tab: Tab; rows: Row[]; profileName: (id: string | null | undefined) => string; ticketName: (id: string | null | undefined) => string; onStaffSaved: () => Promise<void> }) {
+function ManagerTable({ tab, rows, profileName, ticketName, onDelete, onStaffSaved }: { tab: Tab; rows: Row[]; profileName: (id: string | null | undefined) => string; ticketName: (id: string | null | undefined) => string; onDelete: (entityType: 'ticket' | 'print_job' | 'teller_assignment' | 'system_setting', entityId: string, label: string) => Promise<void>; onStaffSaved: () => Promise<void> }) {
   if (!rows.length) return <div className="empty-table">No records match the current filters.</div>
-  if (tab === 'tickets') return <TableShell headers={['Ticket', 'Phone', 'Service', 'Business date', 'Registered', 'Status', 'Assigned teller / counter', 'Print']} rows={rows.map((row) => { const ticket = row as ManagerTicketRow; return [ticket.display_number, ticket.phone_canonical, serviceName(ticket), ticket.business_date, new Date(ticket.registered_at).toLocaleString('en-GB'), ticket.status, `${profileName(ticket.teller_id)}${ticket.counter_name ? ` / Counter ${ticket.counter_name}` : ''}`, ticket.print_status] })} />
+  if (tab === 'tickets') return <TableShell headers={['Ticket', 'Phone', 'Service', 'Business date', 'Registered', 'Status', 'Assigned teller / counter', 'Print', 'Manager action']} rows={rows.map((row) => { const ticket = row as ManagerTicketRow; return [ticket.display_number, ticket.phone_canonical, serviceName(ticket), ticket.business_date, new Date(ticket.registered_at).toLocaleString('en-GB'), ticket.status, `${profileName(ticket.teller_id)}${ticket.counter_name ? ` / Counter ${ticket.counter_name}` : ''}`, ticket.print_status, <DeleteButton key={`delete-${ticket.id}`} label={`ticket ${ticket.display_number}`} onClick={() => void onDelete('ticket', ticket.id, `ticket ${ticket.display_number}`)} />] })} />
   if (tab === 'history') return <TableShell headers={['Ticket', 'From', 'To', 'Event', 'Actor', 'Created']} rows={rows.map((row) => { const item = row as HistoryRow; return [item.ticket?.display_number ?? ticketName(item.ticket_id), item.from_status ?? '—', item.to_status, item.event_type, profileName(item.actor_id), new Date(item.created_at).toLocaleString('en-GB')] })} />
   if (tab === 'audit') return <TableShell headers={['Action', 'Entity', 'Reference', 'Actor', 'Reason', 'Created']} rows={rows.map((row) => { const item = row as AuditRow; const reference = item.entity_type === 'ticket' ? ticketName(item.entity_id) : item.entity_id ? `Record (${item.entity_id.slice(0, 8)})` : '—'; return [item.action, item.entity_type ?? '—', reference, profileName(item.actor_id), item.reason ?? '—', new Date(item.created_at).toLocaleString('en-GB')] })} />
-  if (tab === 'prints') return <TableShell headers={['Job', 'Ticket', 'Status', 'Attempts', 'Error', 'Requested by', 'Created']} rows={rows.map((row) => { const item = row as PrintRow; return [item.id.slice(0, 8), ticketName(item.ticket_id), item.status, String(item.attempt_count), item.error_message ?? '—', profileName(item.requested_by), new Date(item.created_at).toLocaleString('en-GB')] })} />
-  if (tab === 'assignments') return <TableShell headers={['Assignment', 'Ticket', 'Teller / counter', 'Assigned', 'Released', 'Reason']} rows={rows.map((row) => { const item = row as AssignmentRow; return [String(item.id), ticketName(item.ticket_id), `${profileName(item.teller_id)}${item.counter_name ? ` / Counter ${item.counter_name}` : ''}`, new Date(item.assigned_at).toLocaleString('en-GB'), item.released_at ? new Date(item.released_at).toLocaleString('en-GB') : 'Active', item.assignment_reason ?? '—'] })} />
+  if (tab === 'prints') return <TableShell headers={['Job', 'Ticket', 'Status', 'Attempts', 'Error', 'Requested by', 'Created', 'Manager action']} rows={rows.map((row) => { const item = row as PrintRow; return [item.id.slice(0, 8), ticketName(item.ticket_id), item.status, String(item.attempt_count), item.error_message ?? '—', profileName(item.requested_by), new Date(item.created_at).toLocaleString('en-GB'), <DeleteButton key={`delete-${item.id}`} label={`print job ${item.id.slice(0, 8)}`} onClick={() => void onDelete('print_job', item.id, `print job ${item.id.slice(0, 8)}`)} />] })} />
+  if (tab === 'assignments') return <TableShell headers={['Assignment', 'Ticket', 'Teller / counter', 'Assigned', 'Released', 'Reason', 'Manager action']} rows={rows.map((row) => { const item = row as AssignmentRow; return [String(item.id), ticketName(item.ticket_id), `${profileName(item.teller_id)}${item.counter_name ? ` / Counter ${item.counter_name}` : ''}`, new Date(item.assigned_at).toLocaleString('en-GB'), item.released_at ? new Date(item.released_at).toLocaleString('en-GB') : 'Active', item.assignment_reason ?? '—', <DeleteButton key={`delete-${item.id}`} label={`assignment ${item.id}`} onClick={() => void onDelete('teller_assignment', String(item.id), `assignment ${item.id}`)} />] })} />
   if (tab === 'services') return <TableShell headers={['Service', 'Key', 'Prefix', 'Active', 'Order']} rows={rows.map((row) => { const item = row as ServiceRow; return [item.name, item.key, item.prefix, item.is_active ? 'Yes' : 'No', String(item.display_order)] })} />
-  if (tab === 'settings') return <TableShell headers={['Key', 'Value', 'Updated by', 'Updated']} rows={rows.map((row) => { const item = row as SettingRow; return [item.key, JSON.stringify(item.value), profileName(item.updated_by), new Date(item.updated_at).toLocaleString('en-GB')] })} />
+  if (tab === 'settings') return <TableShell headers={['Key', 'Value', 'Updated by', 'Updated', 'Manager action']} rows={rows.map((row) => { const item = row as SettingRow; return [item.key, JSON.stringify(item.value), profileName(item.updated_by), new Date(item.updated_at).toLocaleString('en-GB'), <DeleteButton key={`delete-${item.key}`} label={`setting ${item.key}`} onClick={() => void onDelete('system_setting', item.key, `setting ${item.key}`)} />] })} />
   return <StaffTable rows={rows as StaffRow[]} onSaved={onStaffSaved} />
 }
 
-function TableShell({ headers, rows }: { headers: string[]; rows: string[][] }) { return <div className="data-table-wrap"><table className="data-table"><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={`${index}-${row[0]}`}>{row.map((cell, cellIndex) => <td key={`${index}-${cellIndex}`}>{cell}</td>)}</tr>)}</tbody></table></div> }
+function DeleteButton({ label, onClick }: { label: string; onClick: () => void }) { return <button className="button quiet danger-action" title={`Permanently delete ${label}`} onClick={onClick}><Trash2 size={14} /> Delete</button> }
+
+function TableShell({ headers, rows }: { headers: string[]; rows: ReactNode[][] }) { return <div className="data-table-wrap"><table className="data-table"><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={`${index}-${String(row[0])}`}>{row.map((cell, cellIndex) => <td key={`${index}-${cellIndex}`}>{cell}</td>)}</tr>)}</tbody></table></div> }
 
 function StaffTable({ rows, onSaved }: { rows: StaffRow[]; onSaved: () => Promise<void> }) {
   const [editing, setEditing] = useState<string | null>(null)

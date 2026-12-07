@@ -115,6 +115,14 @@ export const managerData = {
     const result = await supabase.rpc('manager_manage_staff_account', { p_profile_id: id, p_action: action, p_reason: reason })
     if (result.error) throw new Error(result.error.message)
   },
+  async hardDelete(entityType: 'ticket' | 'print_job' | 'teller_assignment' | 'system_setting', entityId: string, reason: string): Promise<void> {
+    const result = await supabase.rpc('manager_hard_delete', {
+      p_entity_type: entityType,
+      p_entity_id: entityId,
+      p_reason: reason,
+    })
+    if (result.error) throw new Error(result.error.message)
+  },
   async inviteStaff(email: string, fullName: string, phoneNumber: string, staffNumber: string, role: 'RISK-MANAGER' | 'RISK-OFFICER'): Promise<void> {
     const result = await supabase.functions.invoke('manager-invite-user', { body: { email, fullName, phoneNumber, staffNumber, role } })
     if (result.error) throw new Error(result.error.message)
