@@ -81,3 +81,23 @@
 .printer-status-wrap { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 300px; }
 .printer-status-wrap > small { max-width: 300px; color: #7c8990; font-size: 9px; line-height: 1.3; text-align: right; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .printer-status-wrap { align-items: flex-start; } .printer-status-wrap > small { text-align: left; } }
+
+/* Teller service details and personalized work log */
+.phone-copy-line { display: inline-flex !important; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.copy-phone { border: 1px solid #cbd8d1; border-radius: 999px; background: #f5fbf6; color: #26764c; padding: 5px 9px; cursor: pointer; font-size: 10px; font-weight: 700; }
+.copy-phone:hover { background: #e6f5e9; }
+.service-details-editor { margin: 8px 0 2px; padding: 18px; text-align: left; background: #f7f9f8; border: 1px solid #dfeae3; border-radius: 12px; }
+.service-details-editor h3 { margin: 0 0 5px; font-family: 'Space Grotesk', sans-serif; font-size: 16px; }
+.service-details-editor p:not(.eyebrow) { margin: 0 0 14px; color: var(--muted); font-size: 11px; }
+.service-details-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.service-details-grid label, .handled-filters label { display: grid; gap: 5px; color: var(--muted); font-size: 10px; font-weight: 700; }
+.service-details-grid input, .service-details-grid select, .service-details-grid textarea, .handled-filters input { min-height: 38px; border: 1px solid var(--line); border-radius: 8px; background: white; color: var(--ink); padding: 8px 10px; outline: 0; font-size: 12px; }
+.service-details-grid textarea { min-height: 76px; resize: vertical; }
+.comments-field { grid-column: 1 / -1; }
+.teller-history-panel { margin-top: 12px; overflow: hidden; }
+.handled-filters { display: flex; align-items: end; gap: 9px; flex-wrap: wrap; padding: 16px 0; }
+.handled-filters .button { min-height: 38px; }
+.teller-history-table { min-width: 1300px; }
+.teller-history-table td { white-space: nowrap; }
+.teller-history-table td:nth-child(8) { white-space: normal; min-width: 190px; }
+@media (max-width: 760px) { .workspace-toolbar-actions { width: 100%; justify-content: flex-start; } .service-details-grid { grid-template-columns: 1fr; } .comments-field { grid-column: auto; } .handled-filters { align-items: stretch; flex-direction: column; } .handled-filters label, .handled-filters input, .handled-filters .button { width: 100%; } }

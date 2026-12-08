@@ -1,5 +1,5 @@
 import { businessDate, getService, normalizePhone, SERVICES } from '../domain/rules'
-import type { DisplayCall, QueueSnapshot, ServiceKey, Ticket, TicketStatus, Teller, TellerMode } from '../domain/types'
+import type { DisplayCall, PhoneBrand, QueueSnapshot, ServiceKey, Ticket, TicketStatus, Teller, TellerMode } from '../domain/types'
 import { supabase } from './supabase'
 
 type ApiResult<T> = { data: T | null; error: { message: string } | null }
@@ -20,6 +20,12 @@ type RawTicket = {
   teller_id?: string | null
   repeat_visit: boolean
   notes?: string | null
+  device_imei?: string | null
+  phone_brand?: PhoneBrand | null
+  teller_comments?: string | null
+  service_started_at?: string | null
+  service_completed_at?: string | null
+  details_updated_at?: string | null
 }
 
 function serviceKeyFor(raw: RawTicket, fallback?: ServiceKey): ServiceKey {
@@ -43,6 +49,12 @@ function mapTicket(raw: RawTicket, fallbackService?: ServiceKey): Ticket {
     tellerId: raw.teller_id ?? undefined,
     repeat: raw.repeat_visit,
     notes: raw.notes ?? undefined,
+    deviceImei: raw.device_imei ?? undefined,
+    phoneBrand: raw.phone_brand ?? undefined,
+    tellerComments: raw.teller_comments ?? undefined,
+    serviceStartedAt: raw.service_started_at ?? undefined,
+    serviceCompletedAt: raw.service_completed_at ?? undefined,
+    detailsUpdatedAt: raw.details_updated_at ?? undefined,
   }
 }
 
@@ -82,7 +94,7 @@ export const realQueue = {
     const date = businessDate()
     const ticketsResult = await supabase
       .from('tickets')
-      .select('id,display_number,service_id,service:services(key),phone_canonical,registered_at,business_date,queue_sequence,status,print_status,call_count,last_called_at,teller_id,repeat_visit,notes')
+      .select('id,display_number,service_id,service:services(key),phone_canonical,registered_at,business_date,queue_sequence,status,print_status,call_count,last_called_at,teller_id,repeat_visit,notes,device_imei,phone_brand,teller_comments,service_started_at,service_completed_at,details_updated_at')
       .eq('business_date', date)
       .order('queue_sequence', { ascending: true }) as ApiResult<RawTicket[]>
     if (ticketsResult.error) throw asError(ticketsResult.error)
@@ -152,7 +164,7 @@ export const realQueue = {
     if (result.error) throw asError(result.error)
     const claimed = result.data?.ticket
     if (!claimed) return undefined
-    const refreshed = await supabase.from('tickets').select('id,display_number,service_id,service:services(key),phone_canonical,registered_at,business_date,queue_sequence,status,print_status,call_count,last_called_at,teller_id,repeat_visit,notes').eq('id', claimed.id).maybeSingle() as ApiResult<RawTicket>
+    const refreshed = await supabase.from('tickets').select('id,display_number,service_id,service:services(key),phone_canonical,registered_at,business_date,queue_sequence,status,print_status,call_count,last_called_at,teller_id,repeat_visit,notes,device_imei,phone_brand,teller_comments,service_started_at,service_completed_at,details_updated_at').eq('id', claimed.id).maybeSingle() as ApiResult<RawTicket>
     return mapTicket(refreshed.data ?? claimed, mode === 'ALL SERVICES' ? undefined : mode)
   },
 
@@ -170,6 +182,33 @@ export const realQueue = {
   async transition(ticketId: string, status: TicketStatus, reason?: string): Promise<void> {
     const result = await supabase.rpc('transition_ticket', { p_ticket_id: ticketId, p_to_status: status, p_reason: reason ?? null })
     if (result.error) throw asError(result.error)
+  },
+
+  async updateServiceDetails(ticketId: string, details: { deviceImei: string; phoneBrand: PhoneBrand | ''; tellerComments: string }): Promise<Ticket> {
+    const result = await supabase.rpc('update_ticket_service_details', {
+      p_ticket_id: ticketId,
+      p_device_imei: details.deviceImei.trim() || null,
+      p_phone_brand: details.phoneBrand || null,
+      p_teller_comments: details.tellerComments.trim() || null,
+    }) as ApiResult<RawTicket>
+    if (result.error) throw asError(result.error)
+    if (!result.data) throw new Error('The backend did not return updated service details.')
+    return mapTicket(result.data)
+  },
+  async getHandledTickets(tellerId: string, from = '', to = ''): Promise<Ticket[]> {
+    const userId = await currentUserId()
+    if (userId !== tellerId) throw new Error('Only the signed-in teller can view their handled tickets.')
+    let query = supabase
+      .from('tickets')
+      .select('id,display_number,service_id,service:services(key),phone_canonical,registered_at,business_date,queue_sequence,status,print_status,call_count,last_called_at,teller_id,repeat_visit,notes,device_imei,phone_brand,teller_comments,service_started_at,service_completed_at,details_updated_at')
+      .eq('teller_id', tellerId)
+      .neq('status', 'WAITING')
+      .order('registered_at', { ascending: false })
+    if (from) query = query.gte('business_date', from)
+    if (to) query = query.lte('business_date', to)
+    const result = await query
+    if (result.error) throw asError(result.error)
+    return ((result.data ?? []) as RawTicket[]).map((ticket) => mapTicket(ticket))
   },
 
   async setMode(tellerId: string, mode: TellerMode): Promise<void> {
