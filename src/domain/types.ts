@@ -12,7 +12,7 @@ export type TicketStatus =
 
 export type PrintStatus = 'PENDING' | 'PRINTING' | 'PRINTED' | 'FAILED' | 'RETRY_PENDING' | 'REPRINTED'
 export type TellerMode = 'ALL SERVICES' | ServiceKey
-export const PHONE_BRANDS = ['TECNO', 'INFINIX', 'REDMI', 'VIVO', 'OPPO', 'VILLAON', 'LENIX', 'ITEL', 'SAMSUNG', 'ZTE', 'REALME', 'HONOR', 'OTHER'] as const
+export const PHONE_BRANDS = ['TECNO', 'INFINIX', 'REDMI', 'VIVO', 'OPPO', 'VILLAON', 'LENIX', 'ITEL', 'SAMSUNG', 'ZTE', 'REALME', 'HONOR', 'NEON', 'OTHER'] as const
 export type PhoneBrand = typeof PHONE_BRANDS[number]
 
 export interface ServiceDefinition {
