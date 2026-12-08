@@ -101,3 +101,7 @@
 .teller-history-table td { white-space: nowrap; }
 .teller-history-table td:nth-child(8) { white-space: normal; min-width: 190px; }
 @media (max-width: 760px) { .workspace-toolbar-actions { width: 100%; justify-content: flex-start; } .service-details-grid { grid-template-columns: 1fr; } .comments-field { grid-column: auto; } .handled-filters { align-items: stretch; flex-direction: column; } .handled-filters label, .handled-filters input, .handled-filters .button { width: 100%; } }
+.manager-ticket-table { min-width: 1600px; }
+.manager-ticket-table input, .manager-ticket-table select, .manager-ticket-table textarea { min-width: 120px; max-width: 240px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); padding: 7px 8px; font-size: 11px; }
+.manager-ticket-table textarea { min-height: 58px; resize: vertical; }
+.manager-ticket-actions { display: flex; align-items: center; gap: 6px; min-width: 190px; flex-wrap: wrap; }

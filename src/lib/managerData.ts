@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import type { ServiceKey, TicketStatus } from '../domain/types'
+import type { PhoneBrand, ServiceKey, TicketStatus } from '../domain/types'
 
 export type PageSize = 5 | 100 | 'all'
 export type DateFilters = { from: string; to: string; search: string; page: number; pageSize: PageSize }
@@ -61,6 +61,15 @@ export const managerData = {
     query = applyDates(query, 'business_date', filters)
     if (filters.search.trim()) query = query.or(`display_number.ilike.%${filters.search.trim()}%,phone_canonical.ilike.%${filters.search.trim()}%`)
     return finish(query, filters)
+  },
+  async updateTicketServiceDetails(ticketId: string, details: { deviceImei: string; phoneBrand: PhoneBrand | ''; tellerComments: string }): Promise<void> {
+    const result = await supabase.rpc('update_ticket_service_details', {
+      p_ticket_id: ticketId,
+      p_device_imei: details.deviceImei.trim() || null,
+      p_phone_brand: details.phoneBrand || null,
+      p_teller_comments: details.tellerComments.trim() || null,
+    })
+    if (result.error) throw new Error(result.error.message)
   },
   async history(filters: DateFilters): Promise<PageResult<HistoryRow>> {
     let query = supabase.from('ticket_history').select('id,ticket_id,from_status,to_status,event_type,actor_id,reason,created_at,ticket:tickets(display_number,phone_canonical)', { count: 'exact' }).order('created_at', { ascending: false })
